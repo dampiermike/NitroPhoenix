@@ -153,6 +153,9 @@ def evaluate_last_bar(df: pd.DataFrame, state: dict, combo: np.ndarray,
         "eq_running": eq_running,
         "peak_eq": peak_eq,
         "dd_now": (eq_running / peak_eq - 1.0) if peak_eq > 0 else 0.0,
+        # Engine flags after today's Phase A reset — used by the email checklist.
+        "last_dew_eff": last_dew,
+        "cup_entered_eff": cup_entered,
     }
 
     # ─── In a trade: check exits / preempts ───
@@ -416,6 +419,8 @@ def format_report(df: pd.DataFrame, state: dict, pending: dict, trades: list,
             lines.append(f"  Cap cooldown: {cd} bars since last signal "
                          f"({'cleared' if cd >= 5 else 'ACTIVE'})")
 
+    lines.extend(format_conditions(df, state, pending))
+
     # Tomorrow's action
     lines.append(hdr("ACTION FOR TOMORROW'S OPEN", "═"))
     if pending["action"] == "EXIT":
@@ -459,8 +464,247 @@ def format_report(df: pd.DataFrame, state: dict, pending: dict, trades: list,
                      f"{pd.Timestamp(last['exit_fill']).date()}  {last['instrument']}  "
                      f"{last['ret']*100:+.4f}%  ({last['reason']})")
 
+    lines.append(hdr(f"Last 5 completed trades (of {len(trades)} total)", "─"))
+    for t in trades[-5:]:
+        lines.append(f"  {pd.Timestamp(t['entry_fill']).date()}  {t['instrument']:<4}  →  "
+                     f"{pd.Timestamp(t['exit_fill']).date()}  {t['ret']*100:+7.2f}%  [{t['reason']}]")
+
+    lines.append(hdr("Lexicon", "─"))
+    lines.append(LEXICON)
     lines.append(rule("═"))
     return "\n".join(lines)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Entry / exit condition checklist (Nitro-style 🟢/🔴)
+# ──────────────────────────────────────────────────────────────────────────────
+
+def format_conditions(df: pd.DataFrame, state: dict, pending: dict) -> list[str]:
+    """Per-setup entry conditions and the open position's exit rules.
+
+    Mirrors the rules in evaluate_last_bar(); display only, it never changes
+    the action.
+    """
+    i = len(df) - 1
+    row = df.iloc[i]
+    W = 70
+    out: list[str] = []
+
+    def isnan(v) -> bool:
+        return v is None or (isinstance(v, float) and np.isnan(v))
+
+    def num(v, dp=2) -> str:
+        return "—" if isnan(v) else f"{v:.{dp}f}"
+
+    cc_v = row["cc"]
+    trend_v = row["Trend"]
+    cc_prev = df["cc"].iloc[i - 1] if i > 0 else None
+    dew_v = row["DEW_Signal"] or ""
+    rt, mti, bsr, vix = row["RT"], row["MTI"], row["BSR"], row["VIX"]
+    trt, tatr = row.get("TQQQ_rt", np.nan), row.get("TQQQ_atr", np.nan)
+    q5 = row.get("qqq_5d_ret", np.nan)
+    last_dew = pending.get("last_dew_eff", state["last_dew"])
+    cup_entered = pending.get("cup_entered_eff", state["cup_entered"])
+
+    # Most recent DEW signal (the column is only filled on the bar it fires).
+    prev_sig = prev_date = None
+    dews = df["DEW_Signal"].values
+    for j in range(i, -1, -1):
+        if dews[j] in ("Buy", "Sell"):
+            prev_sig, prev_date = dews[j], df["Date"].iloc[j].strftime("%Y-%m-%d")
+            break
+
+    def dew_current(sig: str) -> str:
+        if dew_v == sig:
+            return f"{sig}, fresh this bar" if last_dew != sig else f"{sig} today, already acted on"
+        if prev_sig is None:
+            return "no DEW signal yet"
+        if prev_sig != sig:
+            return f"{prev_sig} — last fired {prev_date}"
+        return f"{prev_sig}, not fresh — last fired {prev_date}"
+
+    conds: list[str] = []
+
+    def cond(ok: bool, text: str, current: str) -> None:
+        conds.append(f"     {'🟢' if ok else '🔴'} {text}  (now: {current})")
+
+    def setup(n: int, title: str, active: bool, note: str = "") -> None:
+        tag = "  — ACTIVE" if active else ""
+        out.append(f"  {n}. {title}{tag}{('  ' + note) if note else ''}")
+        out.extend(conds)
+        out.append("")
+        conds.clear()
+
+    out.append("")
+    out.append("─" * W)
+    out.append("  ENTRY SIGNAL CONDITIONS   (🟢 met · 🔴 not met; checked in this order)")
+    out.append("─" * W)
+
+    vix_ok35 = isnan(vix) or vix <= 35
+
+    # 1. C/Up TQQQ
+    cond(cc_v == "C/Up", "cc == C/Up", cc_v)
+    cond(not isnan(trt) and trt < 1.40, "TQQQ_rt < 1.40", num(trt))
+    cond(not isnan(bsr) and bsr > 1.05, "BSR > 1.05", num(bsr))
+    cond(not isnan(tatr) and tatr < 7.0, "TQQQ_atr < 7.0", num(tatr))
+    cond(not isnan(vix) and vix < 30, "VIX < 30", num(vix))
+    cond(not cup_entered, "C/Up leg not already traded",
+         "already traded" if cup_entered else "not yet traded")
+    setup(1, "C/Up TQQQ  (target +50%, stop −6%)", bool(pending["cup_f"]) and not cup_entered)
+
+    # 2. C/Dn TQQQ
+    dew_buy_fresh = dew_v == "Buy" and last_dew != "Buy"
+    cond(cc_v == "C/Dn", "cc == C/Dn", cc_v)
+    cond(dew_buy_fresh, "DEW == Buy (fresh this bar)", dew_current("Buy"))
+    cond(not isnan(rt) and 0.95 <= rt < 1.00, "0.95 ≤ RT < 1.00", num(rt, 3))
+    cond(not isnan(mti) and mti < 1.00, "MTI < 1.00", num(mti))
+    cond(vix_ok35, "VIX ≤ 35", num(vix))
+    setup(2, "C/Dn TQQQ  (target +30%, stop −6%)", bool(pending["cdn_f"]))
+
+    # 3. QQQ long (DEW Buy)
+    rt_band = not isnan(rt) and 0.85 <= rt < 0.90
+    bsr_hi = not isnan(bsr) and bsr > 1.50
+    mti_hi = not isnan(mti) and mti > 1.15
+    cond(dew_buy_fresh, "DEW == Buy (fresh this bar)", dew_current("Buy"))
+    cond(not rt_band, "NOT (0.85 ≤ RT < 0.90)", num(rt, 3))
+    cond(not bsr_hi, "NOT (BSR > 1.50)", num(bsr))
+    cond(not mti_hi, "NOT (MTI > 1.15)", num(mti))
+    cond(vix_ok35, "VIX ≤ 35", num(vix))
+    setup(3, "QQQ long  (TP +5%, ATR stop)",
+          dew_buy_fresh and not (rt_band or bsr_hi or mti_hi) and vix_ok35)
+
+    # 4. PSQ short (SQQQ, 1/3 position)
+    dew_sell_fresh = dew_v == "Sell" and last_dew != "Sell"
+    psq_blk = (not isnan(rt) and rt > 0.95) and (not isnan(mti) and mti > 0.95)
+    cond(dew_sell_fresh, "DEW == Sell (fresh this bar)", dew_current("Sell"))
+    cond(cc_v == "C/Dn", "cc == C/Dn", cc_v)
+    cond(not psq_blk, "NOT (RT > 0.95 AND MTI > 0.95)", f"RT {num(rt, 3)}, MTI {num(mti)}")
+    cond(vix_ok35, "VIX ≤ 35", num(vix))
+    setup(4, "PSQ short via SQQQ, 1/3 position  (TP +5%, ATR stop)",
+          dew_sell_fresh and cc_v == "C/Dn" and not psq_blk and vix_ok35)
+
+    # 5. Cap (Capitulation Bounce)
+    exiting = pending["action"] == "EXIT"
+    flat_ok = (not state["in_trade"]) or exiting
+    lcs = state["last_cap_signal_idx"]
+    since = (i - lcs) if lcs > -10**8 else None
+    cool_ok = since is None or since >= 5
+    if not state["in_trade"]:
+        flat_cur = "flat"
+    elif exiting:
+        flat_cur = f"exiting {state['instrument']} tomorrow"
+    else:
+        flat_cur = f"in {state['instrument']}"
+    cond(flat_ok, "no open position", flat_cur)
+    cond(not isnan(q5) and q5 <= -0.10, "QQQ 5-day return ≤ −10%",
+         "—" if isnan(q5) else f"{q5*100:+.2f}%")
+    cond(cool_ok, "≥ 5 bars since last Cap signal",
+         "no prior signal" if since is None else f"{since} bars")
+    setup(5, "Cap — QQQ 1.0×  (target +5%, stop −4%, max 15 bars; lowest priority)",
+          pending.get("next_entry", {}).get("instrument") == "Cap")
+
+    # Exit rules for the open position
+    if state["in_trade"]:
+        inst = state["instrument"]
+        e = state["entry_idx"]
+        bars = i - e
+        mult = pending["today_mult"] if pending["today_mult"] is not None else state["cum_mult"]
+        cum = (mult - 1.0) * 100
+        qc = row["QQQ_Close"]
+        rows: list[str] = []
+
+        def ex(hit: bool, text: str, current: str) -> None:
+            rows.append(f"     {'⚠️ ' if hit else '⚪'} {text}  (now: {current})")
+
+        flip_dn = trend_v == "C/Dn" and cc_prev == "C/Up" and bars > 0
+        flip_up = trend_v == "C/Up" and cc_prev == "C/Dn" and bars > 0
+        if inst == "TQQQ":
+            tc = row["TQQQ_close"]
+            tgt, stp = state["tqqq_target"], state["tqqq_stop"]
+            be = state["be_moved"] or pending.get("breakeven_preview", False)
+            if pending.get("breakeven_preview"):
+                stp = max(stp or 0.0, float(df["TQQQ_open"].iloc[e]))
+            ex(bars > 0 and not isnan(mti) and mti < 0.75, "MTI < 0.75", num(mti))
+            ex(tc >= tgt, f"TQQQ close ≥ target {tgt:.2f}", f"{tc:.2f}")
+            ex(tc <= stp, f"TQQQ close ≤ stop {stp:.2f}" + (" (breakeven)" if be else ""),
+               f"{tc:.2f}")
+            ex(bars >= 70, "held ≥ 70 bars", f"{bars}")
+            if state["tqqq_variant"] == "cup":
+                ex(cc_v == "C/Dn", "cc turns C/Dn", cc_v)
+            else:
+                ex(dew_v == "Sell", "DEW Sell", dew_v or "none today")
+                ex(flip_up, "Trend flips to C/Up", trend_v)
+        elif inst == "QQQ":
+            ex(cum >= 5.0, "cum return ≥ +5%", f"{cum:+.2f}%")
+            ex(qc <= state["stop_qqq"], f"QQQ close ≤ ATR stop {state['stop_qqq']:.2f}", f"{qc:.2f}")
+            ex(flip_dn, "Trend flips to C/Dn", trend_v)
+            ex(dew_v == "Sell", "DEW Sell", dew_v or "none today")
+        elif inst == "PSQ":
+            ex(cum >= 5.0, "cum return ≥ +5%", f"{cum:+.2f}%")
+            ex(qc >= state["stop_qqq"], f"QQQ close ≥ ATR stop {state['stop_qqq']:.2f}", f"{qc:.2f}")
+            ex(flip_up, "Trend flips to C/Up", trend_v)
+            ex(dew_v == "Buy", "DEW Buy", dew_v or "none today")
+        elif inst == "Cap":
+            tgt, stp = state["cap_target"], state["cap_stop"]
+            ex(qc >= tgt, f"QQQ close ≥ Cap target {tgt:.2f}",
+               f"{qc:.2f}, {(tgt / qc - 1) * 100:+.2f}% away")
+            ex(qc <= stp, f"QQQ close ≤ Cap stop {stp:.2f}",
+               f"{qc:.2f}, {(stp / qc - 1) * 100:+.2f}% away")
+            ex(bars >= 15, "held ≥ 15 bars", f"{bars} bars, {max(0, 15 - bars)} left")
+
+        out.append("─" * W)
+        out.append(f"  EXIT CONDITIONS — open {inst} position   (⚠️  triggered · ⚪ not triggered)")
+        out.append("─" * W)
+        out.extend(rows)
+        if inst in ("QQQ", "PSQ"):
+            out.append("     Also exits early if setup 1 (C/Up TQQQ) fires — Preempt 1a"
+                       + (", or C/Dn TQQQ conditions with MTI < 0.95 — Preempt 1b." if inst == "QQQ" else "."))
+        out.append("")
+
+    return out
+
+
+LEXICON = """\
+  Positions
+    TQQQ     Long TQQQ (3× QQQ), sized by F. "cup" = C/Up entry, "cdn" = C/Dn entry.
+    QQQ      Long QQQ at full equity (DEW Buy entry).
+    PSQ      Short QQQ, traded as SQQQ at 1/3 of a full position.
+    Cap      Capitulation Bounce: long QQQ at 1.0× after a ≥10% 5-day QQQ drop.
+
+  VectorVest market timing
+    Trend    VectorVest's market trend label for the day (C/Up, C/Dn, or other).
+    cc       Confirmed Call: the most recent C/Up or C/Dn, carried forward.
+    C/Up     Confirmed Up call.   C/Dn = Confirmed Down call.
+    DEW      VectorVest DEW timing signal (Buy / Sell). Shown on the day it
+             fires; "fresh" = the engine has not acted on that signal yet.
+    RT       Relative Timing of QQQ (above 1.00 = price trend rising).
+    MTI      Market Timing Indicator (above 1.00 = favorable market).
+    BSR      Buy/Sell Ratio: buy-rated vs sell-rated stocks.
+    TQQQ_rt  Relative Timing of TQQQ.
+    TQQQ_atr TQQQ ATR as a % of price (volatility).
+    VIX      CBOE volatility index. Above 35 blocks C/Dn TQQQ, QQQ and PSQ entries.
+
+  Exits
+    TP       Take profit (target hit).
+    Stop     Price stop hit. TQQQ stop moves to breakeven after +9%.
+    ATR      ATR stop: QQQ entry open ∓ ATR14 (1× in C/Up, 2× in C/Dn;
+             PSQ uses entry + 2× ATR14).
+    MTI      TQQQ exit when MTI < 0.75.
+    Regime   The market call turned against a TQQQ trade.
+    Flip     Trend flipped against a QQQ/PSQ trade.
+    DEW      Opposite DEW signal fired.
+    MaxHold  Held too long (TQQQ 70 bars, Cap 15 bars).
+    Preempt  Position closed to switch into a TQQQ setup (1a = C/Up, 1b = C/Dn).
+
+  Sizing (TQQQ only)
+    F            combo × vol_scaler × DD brake.
+    combo        R21 regime scaler built from 13 macro signals.
+    vol_scaler   0.24 ÷ 20-day realized vol of QQQ, clamped to 0.30–1.20.
+    DD brake     ×0.70 while the strategy is more than 25% below its peak.
+    Pyramid      ×1.25 once a TQQQ trade is up 10%.
+    cum_mult     Growth of the current trade (1.0050 = +0.50%).
+
+  All signals use today's close; every order fills at tomorrow's open."""
 
 
 # ──────────────────────────────────────────────────────────────────────────────
