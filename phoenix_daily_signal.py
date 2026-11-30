@@ -501,7 +501,7 @@ def send_email(subject: str, body: str) -> None:
     msg["From"] = GMAIL_USER
     msg["To"] = ", ".join(TO_EMAIL)
     try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as s:
             s.login(GMAIL_USER, GMAIL_PASS)
             s.sendmail(GMAIL_USER, TO_EMAIL, msg.as_string())
         print(f"email sent to {TO_EMAIL}")

@@ -14,6 +14,16 @@ set -eo pipefail
 # STOCKS_DIR, GIT_TOKEN, PHOENIX_SMS_NUMBERS (optional).
 source "$HOME/.bash_profile"
 
+# Reliability guard (see ~/stocks/job_guard.sh): force a full wake, stay awake,
+# wait for a working network, watchdog after 45 min, iMessage alerts.
+if [ -f "$HOME/stocks/job_guard.sh" ]; then
+    source "$HOME/stocks/job_guard.sh"
+    job_guard_start "Phoenix" 45 || exit 1
+else
+    echo "WARN: ~/stocks/job_guard.sh missing — running without wake/network/watchdog guard" >&2
+    imessage_alert() { :; }
+fi
+
 PROJECT_SUBDIR="${PHOENIX_PROJECT_SUBDIR:-NitroPhoenix}"
 NITRO_SUBDIR="${PHOENIX_NITRO_SUBDIR:-Nitro}"
 
@@ -71,7 +81,7 @@ msg["Subject"] = subject
 msg["From"]    = user
 msg["To"]      = user
 try:
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as s:
         s.login(user, pw)
         s.sendmail(user, [user], msg.as_string())
     print(f"alert sent: {subject}")
@@ -150,6 +160,7 @@ on_failure() {
         echo "─── Last 50 log lines ───"
         tail -n 50 "$LOG_FILE" 2>/dev/null || echo "(no log available)"
     } > "$alert_body"
+    imessage_alert "❌ Phoenix daily FAILED (rc=$rc) — check logs"
     send_alert "❌ Phoenix daily FAILED (rc=$rc)" "$alert_body"
     rm -f "$alert_body"
     exit $rc
@@ -180,8 +191,10 @@ trap on_failure ERR
     "$PY" fetch_vv_daily.py
 
     echo
-    echo "── Step 3/6: Sync shared files from Nitro (Nitro = source of truth) ──"
-    sync_from_nitro
+    echo "── Step 3/6: Sync from Nitro — DISABLED 2026-11-30 (Nitro job cancelled) ──"
+    # Nitro no longer runs daily, so its copies go stale and would overwrite the
+    # fresh rows Phoenix fetched itself in steps 1-2. Phoenix is now self-sufficient.
+    # sync_from_nitro
 
     echo
     echo "── Step 4/6: Freshness check (aborts run if any file stale) ──"
