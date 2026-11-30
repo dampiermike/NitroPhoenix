@@ -169,6 +169,13 @@ trap on_failure ERR
     "$PY" fetch_yahoo_daily.py
 
     echo
+    echo "── Step 1b: Backfill ^IRX/^TNX/^VIX9D gap (2026-06-15..17) ──"
+    # Idempotent: only adds target dates absent from history, never overwrites.
+    # No-ops permanently once Yahoo backfills these index symbols. Must not
+    # abort the run (set -e + ERR trap), so failures are downgraded to a warning.
+    "$PY" backfill_index_gap.py || echo "WARN: index gap backfill failed (continuing)"
+
+    echo
     echo "── Step 2/6: VectorVest daily fetch (QQQ, TQQQ, timing) ──"
     "$PY" fetch_vv_daily.py
 
