@@ -1,0 +1,11 @@
+==========================================
+  Phoenix Daily Run — 2026-11-20 18:35:42
+  python: /Users/mikedampier/Documents/Development/DataCleanRoom/.venv/bin/python3
+  root:   /Users/mikedampier/Documents/Development/NitroPhoenix
+==========================================
+
+── Step 1/6: Yahoo daily fetch (14 macros + SQQQ + VIX) ──
+Traceback (most recent call last):
+  File "/Users/mikedampier/Documents/Development/NitroPhoenix/fetch_yahoo_daily.py", line 26, in <module>
+    import yfinance as yf
+ModuleNotFoundError: No module named 'yfinance'

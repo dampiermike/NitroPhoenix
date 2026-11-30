@@ -101,7 +101,18 @@ def _save_legacy(df: pd.DataFrame, path: Path) -> None:
     out.to_csv(path, index=False)
 
 
+def _drop_blank_close(history: pd.DataFrame, fresh: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Never write a bar without a close, and let a real close replace a stored
+    blank one. Yahoo sometimes returns recent rows with Close=NaN (seen
+    2026-11-23..25 on every ETF); the date-only merge then froze those blanks
+    forever because the date already existed."""
+    fresh = fresh[fresh['Close'].notna()]
+    blank = history['Close'].isna() & history['Date'].isin(fresh['Date'])
+    return history[~blank].reset_index(drop=True), fresh
+
+
 def _merge_legacy(history: pd.DataFrame, new: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    history, new = _drop_blank_close(history, new)
     existing = set(history['Date'])
     fresh = new[~new['Date'].isin(existing)].copy()
     if fresh.empty:
@@ -140,6 +151,7 @@ def _save_macro(header_lines: list[str], df: pd.DataFrame, path: Path) -> None:
 def _merge_macro(history: pd.DataFrame, new: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     """new uses 'Adj Close' (with space); history uses 'AdjClose'.  Normalize first."""
     fresh = new.rename(columns={'Adj Close': 'AdjClose'}).copy()
+    history, fresh = _drop_blank_close(history, fresh)
     existing = set(history['Date'])
     fresh = fresh[~fresh['Date'].isin(existing)]
     if fresh.empty:

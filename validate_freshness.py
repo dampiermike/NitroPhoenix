@@ -59,6 +59,9 @@ FILE_TOL: dict[str, int] = {
     # holiday the 3pm-ET run sees a 2-TD lag (e.g. Tue after Memorial Day:
     # last bar is the prior Friday, today's NAV hasn't posted yet).
     "VWEHX_historical_data.csv": 2,
+    # Cboe Nasdaq-100 vol index — Yahoo posts ^VXN a trading day late (seen
+    # 2026-11-24/25: ^VIX current, ^VXN still on the prior session at 8pm CT).
+    "^VXN_historical_data.csv": 1,
 }
 
 # Files that never update — skip the check.
@@ -141,7 +144,19 @@ def expected_trading_day(cli_override: str | None = None) -> tuple[pd.Timestamp,
 # ── NYSE trading-day counter (using vix-from-yahoo as anchor when present) ───
 
 def _trading_day_anchor() -> list[pd.Timestamp] | None:
-    """Try to load vix-from-yahoo.csv as the canonical NYSE trading-day list."""
+    """NYSE trading-day list. SPY first: VIX is NOT an NYSE calendar -- Cboe
+    prints it on market holidays (2026-11-26 Thanksgiving), which made a
+    1-TD-late ^VXN read as 2 TD behind and aborted the run."""
+    spy_path = HIST_DIR / "SPY_historical_data.csv"
+    if spy_path.exists():
+        try:
+            s = pd.read_csv(spy_path, skiprows=3, header=None, usecols=[0, 6])
+            dates = pd.to_datetime(s[0], errors="coerce")
+            dates = dates[s[6].fillna(0) > 0].dropna()   # volume>0 = a real session
+            if len(dates):
+                return sorted(dates)
+        except Exception:
+            pass
     vix_path = HIST_DIR / "vix-from-yahoo.csv"
     if not vix_path.exists():
         return None

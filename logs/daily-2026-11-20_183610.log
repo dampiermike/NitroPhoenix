@@ -1,0 +1,255 @@
+==========================================
+  Phoenix Daily Run — 2026-11-20 18:36:10
+  python: /Users/mikedampier/Documents/Development/NitroPhoenix/.venv/bin/python3
+  root:   /Users/mikedampier/Documents/Development/NitroPhoenix
+==========================================
+
+── Step 1/6: Yahoo daily fetch (14 macros + SQQQ + VIX) ──
+/Users/mikedampier/Documents/Development/NitroPhoenix/fetch_yahoo_daily.py:94: UserWarning: Could not infer format, so each element will be parsed individually, falling back to `dateutil`. To ensure parsing is consistent and as-expected, please specify a format.
+  df['Date'] = pd.to_datetime(df['Date'])
+/Users/mikedampier/Documents/Development/NitroPhoenix/fetch_yahoo_daily.py:94: UserWarning: Could not infer format, so each element will be parsed individually, falling back to `dateutil`. To ensure parsing is consistent and as-expected, please specify a format.
+  df['Date'] = pd.to_datetime(df['Date'])
+fetch_yahoo_daily  2026-11-20
+project root: /Users/mikedampier/Documents/Development/NitroPhoenix
+
+── Legacy format (SQQQ, ^VIX) ─────────────────────────────
+
+── SQQQ → sqqq-from-yahoo.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → sqqq_2026-11-20.csv
+  ✅ Added 3 row(s) to sqqq-from-yahoo.csv  (now 4221 rows, latest 2026-11-20)
+
+── ^VIX → vix-from-yahoo.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → vix_2026-11-20.csv
+  ✅ Added 3 row(s) to vix-from-yahoo.csv  (now 9295 rows, latest 2026-11-20)
+
+── Macro format (14 Yahoo CSVs) ─────────────────────────
+
+── ^TNX → ^TNX_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → tnx_2026-11-20.csv
+  ✅ Added 3 row(s) to ^TNX_historical_data.csv  (now 16239 rows, latest 2026-11-20)
+
+── ^IRX → ^IRX_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → irx_2026-11-20.csv
+  ✅ Added 3 row(s) to ^IRX_historical_data.csv  (now 16738 rows, latest 2026-11-20)
+
+── TLT → TLT_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → tlt_2026-11-20.csv
+  ✅ Added 3 row(s) to TLT_historical_data.csv  (now 6119 rows, latest 2026-11-20)
+
+── DX-Y.NYB → DX-Y.NYB_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → dx-y_nyb_2026-11-20.csv
+  ✅ Added 3 row(s) to DX-Y.NYB_historical_data.csv  (now 14197 rows, latest 2026-11-20)
+
+── GLD → GLD_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → gld_2026-11-20.csv
+  ✅ Added 3 row(s) to GLD_historical_data.csv  (now 5537 rows, latest 2026-11-20)
+
+── SPY → SPY_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → spy_2026-11-20.csv
+  ✅ Added 3 row(s) to SPY_historical_data.csv  (now 8512 rows, latest 2026-11-20)
+
+── SMH → SMH_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → smh_2026-11-20.csv
+  ✅ Added 3 row(s) to SMH_historical_data.csv  (now 6657 rows, latest 2026-11-20)
+
+── IWM → IWM_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → iwm_2026-11-20.csv
+  ✅ Added 3 row(s) to IWM_historical_data.csv  (now 6662 rows, latest 2026-11-20)
+
+── HYG → HYG_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → hyg_2026-11-20.csv
+  ✅ Added 3 row(s) to HYG_historical_data.csv  (now 4937 rows, latest 2026-11-20)
+
+── LQD → LQD_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → lqd_2026-11-20.csv
+  ✅ Added 3 row(s) to LQD_historical_data.csv  (now 6119 rows, latest 2026-11-20)
+
+── VWEHX → VWEHX_historical_data.csv
+  Downloaded 4 rows (2026-11-16 → 2026-11-19)
+  Snapshot → vwehx_2026-11-20.csv
+  ✅ Added 3 row(s) to VWEHX_historical_data.csv  (now 11818 rows, latest 2026-11-19)
+
+── ^VVIX → ^VVIX_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → vvix_2026-11-20.csv
+  ✅ Added 3 row(s) to ^VVIX_historical_data.csv  (now 4995 rows, latest 2026-11-20)
+
+── ^VXN → ^VXN_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → vxn_2026-11-20.csv
+  ✅ Added 3 row(s) to ^VXN_historical_data.csv  (now 6497 rows, latest 2026-11-20)
+
+── ^VIX9D → ^VIX9D_historical_data.csv
+  Downloaded 5 rows (2026-11-16 → 2026-11-20)
+  Snapshot → vix9d_2026-11-20.csv
+  ✅ Added 3 row(s) to ^VIX9D_historical_data.csv  (now 3994 rows, latest 2026-11-20)
+
+Done.  Rows added across all files: 48.
+
+── Step 2/6: VectorVest daily fetch (QQQ, TQQQ, timing) ──
+[2026-11-20T18:37:51.972613] fetch_vv_daily  2026-11-20
+
+/Users/mikedampier/Documents/Development/NitroPhoenix/fetch_vv_daily.py:112: UserWarning: Could not infer format, so each element will be parsed individually, falling back to `dateutil`. To ensure parsing is consistent and as-expected, please specify a format.
+  df['Date'] = pd.to_datetime(df['Date'])
+── VectorVest REST API timing ────────────────────────────────
+  Fetched 10 rows  (2026-11-09 → 2026-11-20)
+  Snapshot → timing_2026-11-20.csv
+  ✅ vectorvest-views-w3place-precision.csv: added 3 row(s) from timing table: [datetime.date(2026, 11, 18), datetime.date(2026, 11, 19), datetime.date(2026, 11, 20)]
+  Trading day resolved from API: 2026-11-20
+
+── StockViewer ───────────────────────────────────────────────
+Login form loaded
+Filled username: dampiermike@gmail.com
+Filled password
+Clicking login button: input[name*='btnLogin' i]
+Login completed, current URL: https://www.vectorvest.com/vvlogin/YourAccount.aspx
+Login form not found — may already be logged in
+  StockViewer loaded: VectorVest Stock Viewer
+/Users/mikedampier/Documents/Development/NitroPhoenix/fetch_vv_daily.py:112: UserWarning: Could not infer format, so each element will be parsed individually, falling back to `dateutil`. To ensure parsing is consistent and as-expected, please specify a format.
+  df['Date'] = pd.to_datetime(df['Date'])
+/Users/mikedampier/Documents/Development/NitroPhoenix/fetch_vv_daily.py:112: UserWarning: Could not infer format, so each element will be parsed individually, falling back to `dateutil`. To ensure parsing is consistent and as-expected, please specify a format.
+  df['Date'] = pd.to_datetime(df['Date'])
+/Users/mikedampier/Documents/Development/NitroPhoenix/fetch_vv_daily.py:112: UserWarning: Could not infer format, so each element will be parsed individually, falling back to `dateutil`. To ensure parsing is consistent and as-expected, please specify a format.
+  df['Date'] = pd.to_datetime(df['Date'])
+  Parsed: QQQ — Invesco QQQ Trust Series 1 @ 608.45
+  Parsed: VVC — VV Composite @ 75.966
+  Parsed: TQQQ — ProShares UltraPro QQQ @ 41.20
+
+  Snapshot → stockviewer_2026-11-20.csv
+
+Symbol  Price   RV   RS   RT  VST REC   Stop
+   QQQ 608.45 1.00 1.00 0.76 0.91   S 638.25
+   VVC 75.966 0.95 0.84 0.68 0.85   S  76.54
+  TQQQ  41.20 1.00 1.00 0.21 0.80   S  56.11
+
+  ✅ qqq-from-vv.csv: added 2026-11-20  Close=608.45  RT=0.76
+  ✅ tqqq-from-vv.csv: added 2026-11-20  Close=41.20  RT=0.21
+  ⚠️  vectorvest-views-w3place-precision.csv: 2026-11-20 VVC-Price already 75.966 — no change
+
+── Step 3/6: Sync shared files from Nitro (Nitro = source of truth) ──
+  copied  qqq-from-vv.csv
+  copied  sqqq-from-yahoo.csv
+  copied  synthetic-tqqq-ohlc-1999-2010.csv
+  copied  tqqq-from-vv.csv
+  copied  vectorvest-views-w3place-precision.csv
+  copied  vix-from-yahoo.csv
+Nitro sync: 6 copied, 0 not present in Nitro.
+
+── Step 4/6: Freshness check (aborts run if any file stale) ──
+validate_freshness
+  project root:  /Users/mikedampier/Documents/Development/NitroPhoenix
+  expected TD:   2026-11-20  (source: SPY (yfinance))
+
+  file                                     last bar      TD behind   tol   status
+  ----------------------------------------------------------------------------
+  DX-Y.NYB_historical_data.csv             2026-11-20            0     0   ✓
+  GLD_historical_data.csv                  2026-11-20            0     0   ✓
+  HYG_historical_data.csv                  2026-11-20            0     0   ✓
+  IWM_historical_data.csv                  2026-11-20            0     0   ✓
+  LQD_historical_data.csv                  2026-11-20            0     0   ✓
+  SMH_historical_data.csv                  2026-11-20            0     0   ✓
+  SPY_historical_data.csv                  2026-11-20            0     0   ✓
+  TLT_historical_data.csv                  2026-11-20            0     0   ✓
+  VWEHX_historical_data.csv                2026-11-19            1     2   ✓
+  ^IRX_historical_data.csv                 2026-11-20            0     0   ✓
+  ^TNX_historical_data.csv                 2026-11-20            0     0   ✓
+  ^VIX9D_historical_data.csv               2026-11-20            0     0   ✓
+  ^VVIX_historical_data.csv                2026-11-20            0     0   ✓
+  ^VXN_historical_data.csv                 2026-11-20            0     0   ✓
+  qqq-from-vv.csv                          2026-11-20            0     0   ✓
+  sqqq-from-yahoo.csv                      2026-11-20            0     0   ✓
+  tqqq-from-vv.csv                         2026-11-20            0     0   ✓
+  vectorvest-views-w3place-precision.csv   2026-11-20            0     0   ✓
+  vix-from-yahoo.csv                       2026-11-20            0     0   ✓
+
+  ✅ all 19 live files current (1 static file(s) skipped)
+
+── Step 5/6: Phoenix daily signal ──
+Phoenix daily signal — 2026-11-20
+Loading data and computing macro signals...
+/Users/mikedampier/Documents/Development/NitroPhoenix/Backtester/phoenix.py:949: RuntimeWarning: Mean of empty slice
+  mean_score = np.nanmean(clipped, axis=1)  # divisor = non-NaN count
+df: 6768 rows, 2000-01-03 → 2026-11-20
+
+══════════════════════════════════════════════════════════════════════
+  Phoenix Daily Signal — 2026-11-20 (last bar)
+══════════════════════════════════════════════════════════════════════
+
+──────────────────────────────────────────────────────────────────────
+  Today's market data
+──────────────────────────────────────────────────────────────────────
+  QQQ Close = 608.45   Trend = DnDn   cc = C/Dn
+  RT = 0.68   MTI = 0.45   BSR = 0.10   VIX = 35.89
+  DEW signal today = (none)
+  TQQQ_rt = 0.21   TQQQ_atr = 12.30   TQQQ_close = 41.20
+  qqq_5d_ret = -10.51%
+
+──────────────────────────────────────────────────────────────────────
+  R21 macro state
+──────────────────────────────────────────────────────────────────────
+  combo (regime scaler)  = 1.0000
+  realized_vol_20 (ann.) = 0.3980   vol_scaler = 0.6030
+  Portfolio eq = $355,249,734,973  peak = $456,960,765,779  dd = -22.26%  DD brake = off
+
+──────────────────────────────────────────────────────────────────────
+  Current position
+──────────────────────────────────────────────────────────────────────
+  Flat — no open position.
+  last_dew = Sell   cup_entered = True   cdn_active = False
+  Cap cooldown: 408 bars since last signal (cleared)
+
+══════════════════════════════════════════════════════════════════════
+  ACTION FOR TOMORROW'S OPEN
+══════════════════════════════════════════════════════════════════════
+  >>> ENTER Cap
+      QQQ 5-day return -10.51% ≤ -10% — BUY QQQ (Cap, 1.0×) at tomorrow's open.
+
+──────────────────────────────────────────────────────────────────────
+  Backtest reconciliation (through bar N-2)
+──────────────────────────────────────────────────────────────────────
+  Replay through 2026-11-19: 228 trades  eq = $355,249,734,973
+  CAGR 75.27%   Sharpe 1.57   Max DD -37.26%
+  Most recent trade: 2026-10-19 → 2026-11-03  PSQ  +5.1733%  (TP)
+══════════════════════════════════════════════════════════════════════
+email sent to ['dampiermike@gmail.com']
+
+── Step 6/6: Commit & push data ──
+[main 1ed06e5] Daily data update — 2026-11-20
+ 37 files changed, 176 insertions(+), 9 deletions(-)
+ create mode 100644 data/csv/daily/dx-y_nyb_2026-11-20.csv
+ create mode 100644 data/csv/daily/gld_2026-11-20.csv
+ create mode 100644 data/csv/daily/hyg_2026-11-20.csv
+ create mode 100644 data/csv/daily/irx_2026-11-20.csv
+ create mode 100644 data/csv/daily/iwm_2026-11-20.csv
+ create mode 100644 data/csv/daily/lqd_2026-11-20.csv
+ create mode 100644 data/csv/daily/smh_2026-11-20.csv
+ create mode 100644 data/csv/daily/spy_2026-11-20.csv
+ create mode 100644 data/csv/daily/sqqq_2026-11-20.csv
+ create mode 100644 data/csv/daily/stockviewer_2026-11-20.csv
+ create mode 100644 data/csv/daily/timing_2026-11-20.csv
+ create mode 100644 data/csv/daily/tlt_2026-11-20.csv
+ create mode 100644 data/csv/daily/tnx_2026-11-20.csv
+ create mode 100644 data/csv/daily/vix9d_2026-11-20.csv
+ create mode 100644 data/csv/daily/vix_2026-11-20.csv
+ create mode 100644 data/csv/daily/vvix_2026-11-20.csv
+ create mode 100644 data/csv/daily/vwehx_2026-11-20.csv
+ create mode 100644 data/csv/daily/vxn_2026-11-20.csv
+To https://github.com/dampiermike/NitroPhoenix.git
+   f88e28d..1ed06e5  HEAD -> main
+Pushed to origin/main.
+
+==========================================
+  Done — 2026-11-20 18:45:47
+==========================================
