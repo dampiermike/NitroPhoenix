@@ -262,6 +262,34 @@ def fetch_timing_table(email: str, password: str, num_days: int = 10) -> pd.Data
 
 # ── Merge functions ───────────────────────────────────────────────────────────
 
+def stale_vs_prev_close(rec: dict, df: pd.DataFrame, close_col: str,
+                        trading_day: date, tol: float = 0.02) -> "str | None":
+    """Return a reason string if StockViewer's bar is not trading_day's bar.
+
+    StockViewer reports Price and $Change, so Price - $Change is the close of
+    the bar *before* the one being served. For a genuine trading_day bar that
+    must equal our stored close for the last date before trading_day. When
+    VectorVest has not posted the new bar yet it serves the previous one, and
+    Price - $Change lands a day further back — that is what happened on
+    2026-12-01, when the 11/30 bar was stamped as 12/01.
+    """
+    try:
+        price = float(str(rec.get('Price', '')).replace(',', ''))
+        chg = float(str(rec.get('$Change', '')).replace(',', '').replace('+', ''))
+    except ValueError:
+        return None                      # no $Change field — fall back to other guards
+    prior = df[df['Date'] < pd.Timestamp(trading_day)]
+    if prior.empty:
+        return None
+    prev_close = float(prior.iloc[-1][close_col])
+    implied = price - chg
+    if abs(implied - prev_close) > tol:
+        return (f"Price {price} − $Change {chg:+} = {implied:.3f}, but the stored close for "
+                f"{prior.iloc[-1]['Date'].date()} is {prev_close} — StockViewer is still "
+                f"serving an older bar")
+    return None
+
+
 def merge_ohlcv(rec: dict, hist_path: Path, trading_day: date):
     """Merge a QQQ or TQQQ StockViewer record into an OHLCV history file.
     Uses last_trading_day() date — not today — to avoid weekend/late-run misdating.
@@ -292,6 +320,11 @@ def merge_ohlcv(rec: dict, hist_path: Path, trading_day: date):
                   f"({last['Date'].date()}) — VectorVest has not posted a new bar; "
                   f"skipping (avoids stamping a stale bar as {trading_day})")
             return
+
+    why = stale_vs_prev_close(rec, df, 'Close', trading_day)
+    if why:
+        print(f"  ⚠️  {hist_path.name}: NOT adding {trading_day} — {why}")
+        return
 
     new_row = pd.DataFrame([{
         'Date':   ts,
@@ -336,6 +369,12 @@ def update_vvc_price(rec: dict, trading_day: date):
     If the row doesn't exist yet, inserts it (timing table may not have today yet)."""
     df = load_history(VV_VIEWS_FILE)
     ts = pd.Timestamp(trading_day)
+
+    why = stale_vs_prev_close(rec, df, 'VVC-Price', trading_day, tol=0.005)
+    if why:
+        print(f"  ⚠️  {VV_VIEWS_FILE.name}: keeping the timing-API VVC values for "
+              f"{trading_day} — {why}")
+        return
 
     if ts in set(df['Date']):
         idx = df.index[df['Date'] == ts][0]

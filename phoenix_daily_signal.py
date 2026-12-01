@@ -274,8 +274,20 @@ def evaluate_last_bar(df: pd.DataFrame, state: dict, combo: np.ndarray,
             elif (i - entry_idx) >= 15:
                 pending.update(action="EXIT", exit_type="MaxHold",
                                reason=f"Cap held {i-entry_idx} bars ≥ 15 — exit at tomorrow's open.")
-            # Cap preempt-by-v14 would be checked here, but if v14 wants to enter
-            # tomorrow we'd see it in the Phase C entry block below.
+            else:
+                # Cap preempt (engine: phoenix.py "v14_wants_entry"): any v14 entry
+                # that would fire today closes Cap; the entry block below then
+                # picks the replacement trade.
+                v14_wants = ((cup_f and not cup_entered)
+                             or (cdn_f and last_dew != "Buy")
+                             or (DEW[i] == "Buy" and last_dew != "Buy"
+                                 and not vix_too_high and not qqq_blocked())
+                             or (DEW[i] == "Sell" and last_dew != "Sell" and cc[i] == "C/Dn"
+                                 and not vix_too_high and not psq_blocked()))
+                if v14_wants:
+                    pending.update(action="EXIT", exit_type="Preempt",
+                                   reason="A v14 entry fired today — exit Cap at tomorrow's "
+                                          "open and switch to that trade.")
 
         if pending["action"] == "HOLD":
             pending["reason"] = f"No exit condition met. Holding {instrument}."
@@ -651,6 +663,9 @@ def format_conditions(df: pd.DataFrame, state: dict, pending: dict) -> list[str]
             ex(qc <= stp, f"QQQ close ≤ Cap stop {stp:.2f}",
                f"{qc:.2f}, {(stp / qc - 1) * 100:+.2f}% away")
             ex(bars >= 15, "held ≥ 15 bars", f"{bars} bars, {max(0, 15 - bars)} left")
+            pre = pending["action"] == "EXIT" and pending["exit_type"] == "Preempt"
+            ex(pre, "entry setup 1–4 fires (Preempt)",
+               "yes — see ACTIVE setup above" if pre else "none active")
 
         out.append("─" * W)
         out.append(f"  EXIT CONDITIONS — open {inst} position   (⚠️  triggered · ⚪ not triggered)")
@@ -694,7 +709,8 @@ LEXICON = """\
     Flip     Trend flipped against a QQQ/PSQ trade.
     DEW      Opposite DEW signal fired.
     MaxHold  Held too long (TQQQ 70 bars, Cap 15 bars).
-    Preempt  Position closed to switch into a TQQQ setup (1a = C/Up, 1b = C/Dn).
+    Preempt  Position closed early to switch trades: QQQ/PSQ into a TQQQ setup
+             (1a = C/Up, 1b = C/Dn), or Cap into any entry setup 1–4.
 
   Sizing (TQQQ only)
     F            combo × vol_scaler × DD brake.
