@@ -14,11 +14,19 @@ set -eo pipefail
 # STOCKS_DIR, GIT_TOKEN, PHOENIX_SMS_NUMBERS (optional).
 source "$HOME/.bash_profile"
 
+# Retry policy (added 2026-12-02): VectorVest StockViewer often hasn't posted the
+# day's bar by 15:06, so fetch + freshness + signal (steps 1-5) are retried every
+# RETRY_MINS minutes, up to MAX_ATTEMPTS attempts in total, before the run fails.
+MAX_ATTEMPTS="${PHOENIX_MAX_ATTEMPTS:-10}"
+RETRY_MINS="${PHOENIX_RETRY_MINS:-15}"
+# Watchdog must outlast every wait between attempts plus ~5 min per attempt (+30 slack).
+WATCHDOG_MINS=$(( (MAX_ATTEMPTS - 1) * RETRY_MINS + MAX_ATTEMPTS * 5 + 30 ))
+
 # Reliability guard (see ~/stocks/job_guard.sh): force a full wake, stay awake,
-# wait for a working network, watchdog after 45 min, iMessage alerts.
+# wait for a working network, watchdog (sized for the retries), iMessage alerts.
 if [ -f "$HOME/stocks/job_guard.sh" ]; then
     source "$HOME/stocks/job_guard.sh"
-    job_guard_start "Phoenix" 45 || exit 1
+    job_guard_start "Phoenix" "$WATCHDOG_MINS" || exit 1
 else
     echo "WARN: ~/stocks/job_guard.sh missing — running without wake/network/watchdog guard" >&2
     imessage_alert() { :; }
@@ -173,36 +181,68 @@ trap on_failure ERR
     echo "  Phoenix Daily Run — $(date '+%Y-%m-%d %H:%M:%S')"
     echo "  python: $PY"
     echo "  root:   $ROOT_DIR"
+    echo "  retry:  up to $MAX_ATTEMPTS attempts, ${RETRY_MINS} min apart (watchdog ${WATCHDOG_MINS} min)"
     echo "=========================================="
 
-    echo
-    echo "── Step 1/6: Yahoo daily fetch (14 macros + SQQQ + VIX) ──"
-    "$PY" fetch_yahoo_daily.py
+    # Steps 1-5 as one attempt. Every step is checked explicitly with `|| return`
+    # (set -e does not apply inside a function whose status is being tested).
+    # Re-running is safe: fetches are idempotent, and phoenix_daily_signal.py only
+    # emails/texts at the very end, after everything else has succeeded.
+    run_attempt() {
+        echo
+        echo "── Step 1/6: Yahoo daily fetch (14 macros + SQQQ + VIX) ──"
+        "$PY" fetch_yahoo_daily.py || return 11
 
-    echo
-    echo "── Step 1b: Backfill ^IRX/^TNX/^VIX9D gap (2026-06-15..17) ──"
-    # Idempotent: only adds target dates absent from history, never overwrites.
-    # No-ops permanently once Yahoo backfills these index symbols. Must not
-    # abort the run (set -e + ERR trap), so failures are downgraded to a warning.
-    "$PY" backfill_index_gap.py || echo "WARN: index gap backfill failed (continuing)"
+        echo
+        echo "── Step 1b: Backfill ^IRX/^TNX/^VIX9D gap (2026-06-15..17) ──"
+        # Idempotent: only adds target dates absent from history, never overwrites.
+        # No-ops permanently once Yahoo backfills these index symbols. Must not
+        # abort the run, so failures are downgraded to a warning.
+        "$PY" backfill_index_gap.py || echo "WARN: index gap backfill failed (continuing)"
 
-    echo
-    echo "── Step 2/6: VectorVest daily fetch (QQQ, TQQQ, timing) ──"
-    "$PY" fetch_vv_daily.py
+        echo
+        echo "── Step 2/6: VectorVest daily fetch (QQQ, TQQQ, timing) ──"
+        "$PY" fetch_vv_daily.py || return 12
 
-    echo
-    echo "── Step 3/6: Sync from Nitro — DISABLED 2026-11-30 (Nitro job cancelled) ──"
-    # Nitro no longer runs daily, so its copies go stale and would overwrite the
-    # fresh rows Phoenix fetched itself in steps 1-2. Phoenix is now self-sufficient.
-    # sync_from_nitro
+        echo
+        echo "── Step 3/6: Sync from Nitro — DISABLED 2026-11-30 (Nitro job cancelled) ──"
+        # Nitro no longer runs daily, so its copies go stale and would overwrite the
+        # fresh rows Phoenix fetched itself in steps 1-2. Phoenix is now self-sufficient.
+        # sync_from_nitro
 
-    echo
-    echo "── Step 4/6: Freshness check (aborts run if any file stale) ──"
-    "$PY" validate_freshness.py
+        echo
+        echo "── Step 4/6: Freshness check (fails the attempt if any file stale) ──"
+        "$PY" validate_freshness.py || return 14
 
-    echo
-    echo "── Step 5/6: Phoenix daily signal ──"
-    "$PY" phoenix_daily_signal.py
+        echo
+        echo "── Step 5/6: Phoenix daily signal ──"
+        "$PY" phoenix_daily_signal.py || return 15
+    }
+
+    attempt=1
+    while :; do
+        echo
+        echo "################ Attempt $attempt/$MAX_ATTEMPTS — $(date '+%H:%M:%S') ################"
+        set +e
+        run_attempt
+        rc=$?
+        set -e
+        if [ "$rc" -eq 0 ]; then
+            echo "Attempt $attempt/$MAX_ATTEMPTS succeeded."
+            break
+        fi
+        echo "Attempt $attempt/$MAX_ATTEMPTS failed (rc=$rc)."
+        if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+            echo "ERROR: giving up after $MAX_ATTEMPTS attempts."
+            exit "$rc"
+        fi
+        echo "Retrying in ${RETRY_MINS} min (at $(date -v+"${RETRY_MINS}"M '+%H:%M'))..."
+        sleep $(( RETRY_MINS * 60 ))
+        if declare -f job_wait_for_network >/dev/null; then
+            job_wait_for_network || echo "WARN: network check failed — trying anyway"
+        fi
+        attempt=$((attempt + 1))
+    done
 
     echo
     echo "── Step 6/6: Commit & push data ──"
