@@ -17,7 +17,8 @@ source "$HOME/.bash_profile"
 # Retry policy (added 2026-12-02): VectorVest StockViewer often hasn't posted the
 # day's bar by 15:06, so fetch + freshness + signal (steps 1-5) are retried every
 # RETRY_MINS minutes, up to MAX_ATTEMPTS attempts in total, before the run fails.
-MAX_ATTEMPTS="${PHOENIX_MAX_ATTEMPTS:-10}"
+# 2026-12-03: raised 10→18 (~15:06–19:30); StockViewer posted at ~18:40 on 12/02.
+MAX_ATTEMPTS="${PHOENIX_MAX_ATTEMPTS:-18}"
 RETRY_MINS="${PHOENIX_RETRY_MINS:-15}"
 # Watchdog must outlast every wait between attempts plus ~5 min per attempt (+30 slack).
 WATCHDOG_MINS=$(( (MAX_ATTEMPTS - 1) * RETRY_MINS + MAX_ATTEMPTS * 5 + 30 ))
