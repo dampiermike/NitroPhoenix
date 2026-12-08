@@ -292,17 +292,42 @@ def evaluate_last_bar(df: pd.DataFrame, state: dict, combo: np.ndarray,
         if pending["action"] == "HOLD":
             pending["reason"] = f"No exit condition met. Holding {instrument}."
 
+    # ─── Same-bar hand-off after an exit — mirrors the engine (phoenix.py Phase B → C) ───
+    #  * TQQQ exits, and QQQ/PSQ exits on TP or ATR: the engine `continue`s, so no
+    #    new trade opens on this bar.
+    #  * QQQ/PSQ Flip or DEW exits fall through with fell_through=True, which blocks
+    #    C/Up and C/Dn TQQQ entries. A Flip also sets flip_blocks (blocks Cap).
+    #    A DEW exit records the DEW that caused it (QQQ → 'Sell', PSQ → 'Buy'), so the
+    #    same DEW cannot also open the opposite side.
+    #  * Cap exits fall through with no extra restriction.
+    # 2026-12-04: without this the preview told us to roll a QQQ DEW-Sell exit straight
+    # into PSQ at the 12/07 open — a trade the engine never takes.
+    exiting = pending["action"] == "EXIT"
+    allow_same_bar_entry = True
+    fell_through = False
+    flip_blocks = False
+    if exiting:
+        et = pending.get("exit_type")
+        if instrument == "TQQQ" or (instrument in ("QQQ", "PSQ") and et in ("TP", "ATR")):
+            allow_same_bar_entry = False
+        elif instrument in ("QQQ", "PSQ"):
+            fell_through = True
+            if et == "Flip":
+                flip_blocks = True
+            elif et == "DEW":
+                last_dew = "Sell" if instrument == "QQQ" else "Buy"
+                pending["last_dew_eff"] = last_dew
+
     # ─── Not in trade: check entries (v14 priority order) ───
-    if not pending.get("action") in ("PREEMPT_1A", "PREEMPT_1B") and (
-            not in_trade or pending["action"] == "EXIT"):
-        # If exiting today, v14 entries CAN fire same bar via fall-through.
-        if cup_f and not cup_entered:
+    if allow_same_bar_entry and not pending.get("action") in ("PREEMPT_1A", "PREEMPT_1B") and (
+            not in_trade or exiting):
+        if cup_f and not cup_entered and not fell_through:
             pending["next_entry"] = {
                 "instrument": "TQQQ", "variant": "cup",
                 "F_preview": compute_F_preview(),
                 "reason": "C/Up TQQQ (cup_f) — BUY TQQQ at tomorrow's open.",
             }
-        elif cdn_f and last_dew != "Buy":
+        elif cdn_f and last_dew != "Buy" and not fell_through:
             pending["next_entry"] = {
                 "instrument": "TQQQ", "variant": "cdn",
                 "F_preview": compute_F_preview(),
@@ -338,6 +363,7 @@ def evaluate_last_bar(df: pd.DataFrame, state: dict, combo: np.ndarray,
         else:
             # Cap entry check
             if (not in_trade or pending["action"] == "EXIT") \
+                    and not flip_blocks \
                     and (i - last_cap_signal_idx) >= 5 \
                     and not np.isnan(qqq_5d_ret[i]) and qqq_5d_ret[i] <= -0.10:
                 pending["next_entry"] = {
