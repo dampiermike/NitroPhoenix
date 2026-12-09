@@ -386,7 +386,15 @@ def main():
             snap.to_csv(snap_path, index=False)
             print(f"  Snapshot → {snap_path.name}")
 
-            merge_vv_views_from_timing(timing_df)
+            # Same close cutoff as the quote bars: during market hours the API
+            # already serves a live, still-changing row for today, and merged
+            # rows are never overwritten, so a partial row must not be stored.
+            timing_cutoff = bar_cutoff()
+            final_timing  = timing_df[timing_df['Date'] <= pd.Timestamp(timing_cutoff)]
+            if len(final_timing) < len(timing_df):
+                print(f"  Skipping timing row(s) after {timing_cutoff} "
+                      f"(today's row only after {CLOSE_CUTOFF_ET.strftime('%H:%M')} ET)")
+            merge_vv_views_from_timing(final_timing)
 
             # Trading day = most recent date from API (authoritative — handles holidays)
             trading_day = trading_day_from_timing(timing_df)
