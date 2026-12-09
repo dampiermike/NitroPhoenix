@@ -1,38 +1,41 @@
 #!/usr/bin/env python3
 """
-Daily VectorVest end-of-day fetch — two sources combined:
+Daily VectorVest end-of-day fetch — two sources combined, both plain REST
+(no browser):
 
-SOURCE 1 — StockViewer (VVC, TQQQ, QQQ)  [browser-based]
-  Primary source for VVC-Price (3 decimal places) and per-stock metrics.
+SOURCE 1 — Quote history (TQQQ, QQQ, VVC)
+  The same feed app.vectorvest.com/detail/<SYMBOL> uses:
+    api.vectorvest.com/MarketData/v3/symbol?query=<SYMBOL>   → StockId
+    api.vectorvest.com/MarketData/v3/quotehistory/<StockId>  → daily bars
+  Every bar carries its own TradingDate, so rows are dated by VectorVest rather
+  than by the run date (the old StockViewer page served undated rows, which
+  caused stale bars to be stamped with the wrong day).  Any bars missing since
+  the last stored row are back-filled; today's bar is only taken after the
+  close (see CLOSE_CUTOFF_ET) so a partial intraday bar is never stored.
   Merges into:
-    qqq-from-vv.csv               (Open, High, Low, Close=Price, Volume, RT)
-    tqqq-from-vv.csv              (Open, High, Low, Close=Price, Volume, RT)
-    vectorvest-views-w3place-precision.csv  → today's VVC-Price + VVC-RT
+    qqq-from-vv.csv               (Open, High, Low, Close, Volume, RT)
+    tqqq-from-vv.csv              (Open, High, Low, Close, Volume, RT)
+    vectorvest-views-w3place-precision.csv  → VVC-Price check/fill
 
-SOURCE 2 — VectorVest REST API  [no browser required]
-  Replaces the old Views newsletter RSS/browser scrape.
-  Fetches market-wide indicators via api.vectorvest.com/MarketData/v3/markettiming/US:
+SOURCE 2 — Market timing
+  api.vectorvest.com/MarketData/v3/markettiming/US:
     MTI, Trend, % Buys, % Sells, BS Ratio, CG-Price, CG-RT, CG-BSR, VVC-Price, VVC-RT
   Merges all new rows into:
     vectorvest-views-w3place-precision.csv
 
-For today's row in the VV views file:
-  - REST API provides all 11 columns (VVC-Price at full precision)
-  - StockViewer then overwrites VVC-Price with its own 3-decimal value (if available)
-
 Usage:
     python3 fetch_vv_daily.py
     python3 fetch_vv_daily.py --symbols "VVC, TQQQ, QQQ"
-    python3 fetch_vv_daily.py --skip-stockviewer   # REST API only
-    python3 fetch_vv_daily.py --skip-timing        # StockViewer only
+    python3 fetch_vv_daily.py --skip-quotes        # timing API only
+    python3 fetch_vv_daily.py --skip-timing        # quote history only
 """
-import os, sys, argparse, base64, importlib.util
-from datetime import datetime, date, timedelta
+import os, sys, argparse, base64
+from datetime import datetime, date, time, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import requests
 import pandas as pd
-from playwright.sync_api import sync_playwright
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 # NitroPhoenix layout: scripts live in Backtester/, data lives at the project
@@ -48,26 +51,20 @@ SCRIPT_DIR    = Path(__file__).resolve().parent
 PROJECT_ROOT  = _find_project_root(SCRIPT_DIR)
 DAILY_DIR     = PROJECT_ROOT / 'data' / 'csv' / 'daily'
 HIST_DIR      = PROJECT_ROOT / 'data' / 'csv' / 'history'
-VV_SCRIPT     = SCRIPT_DIR / 'fetch_vectorvest_stock.py'
-TIMING_SCRIPT = SCRIPT_DIR / 'fetch_vectorvest_timing.py'
 COOKIE_FILE   = Path('/Users/mikedampier/.openclaw/workspace/views_cookie.json')
 VV_TOKEN_URL  = 'https://www.vectorvest.com/identity2/issue/simple'
-VV_TIMING_URL = 'https://api.vectorvest.com/MarketData/v3/markettiming/US'
+VV_API        = 'https://api.vectorvest.com/MarketData/v3'
+VV_TIMING_URL = f'{VV_API}/markettiming/US'
+VV_HEADERS    = {"Accept": "application/json", "User-Agent": "Mozilla/5.0",
+                 "Origin": "https://app.vectorvest.com"}
+ET            = ZoneInfo('America/New_York')
+# A bar dated today is only accepted at/after this Eastern time — before it the
+# quote-history feed serves the live, still-moving intraday bar.
+CLOSE_CUTOFF_ET = time(16, 30)
+HISTORY_LOOKBACK_DAYS = 30   # how far back to request bars (covers gaps/backfill)
 DAILY_DIR.mkdir(parents=True, exist_ok=True)
 
 DATE_FMT = '%-m/%-d/%y'   # M/D/YY — matches existing history file format
-
-# StockViewer DOM column order
-COLS = [
-    "Company","Symbol","Exch","Price","$Change","%PRC","Value",
-    "RV","RS","RT","VST","REC","Stop",
-    "GRT","EPS","EY","P/E","GPE",
-    "DIV","DY","DS","DG","YSG",
-    "Open","High","Low","Range",
-    "Volume","AvgVol","%Vol",
-    "Sales(M)","Sales GRT","SPS","P/S","Shares(M)","Mkt Cap($M)","CI",
-    "Industry","Sector"
-]
 
 VV_VIEWS_FILE = HIST_DIR / 'vectorvest-views-w3place-precision.csv'
 VV_VIEWS_COLS = ['Date','VVC-Price','VVC-RT','% Buys','% Sells',
@@ -96,15 +93,6 @@ def trading_day_from_timing(timing_df: pd.DataFrame) -> date:
     return timing_df['Date'].max().date()
 
 
-# ── Module loaders ────────────────────────────────────────────────────────────
-
-def load_module(path: Path, name: str):
-    spec = importlib.util.spec_from_file_location(name, str(path))
-    mod  = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 # ── History helpers ───────────────────────────────────────────────────────────
 
 def load_history(path: Path) -> pd.DataFrame:
@@ -116,71 +104,73 @@ def load_history(path: Path) -> pd.DataFrame:
 def save_history(df: pd.DataFrame, path: Path):
     out = df.copy()
     out['Date'] = out['Date'].dt.strftime(DATE_FMT)
+    if 'Volume' in out.columns:   # keep whole numbers; a blank cell would make it float
+        out['Volume'] = pd.to_numeric(out['Volume'], errors='coerce').round().astype('Int64')
     bom = path.name in ('qqq-from-vv.csv', 'tqqq-from-vv.csv')
     out.to_csv(path, index=False, encoding='utf-8-sig' if bom else 'utf-8')
 
 
-# ── SOURCE 1: StockViewer fetch ───────────────────────────────────────────────
+# ── SOURCE 1: VectorVest quote history (app.vectorvest.com/detail feed) ─────
 
-def fetch_stockviewer(symbols: str, email: str, password: str) -> list[dict]:
-    vv = load_module(VV_SCRIPT, 'vvstock')
+def lookup_stock_id(token: str, symbol: str) -> str:
+    """Resolve a ticker to VectorVest's StockId (e.g. TQQQ → US_SY_15954)."""
+    resp = requests.get(
+        f"{VV_API}/symbol",
+        headers={**VV_HEADERS, "Authorization": f"Bearer {token}"},
+        params={"query": symbol, "regions": "US", "maxResults": 1},
+        timeout=15,
+    )
+    resp.raise_for_status()
+    for s in resp.json().get("Symbols") or []:
+        if s.get("Symbol", "").upper() == symbol.upper():
+            return s["StockId"]
+    raise RuntimeError(f"VectorVest symbol lookup found no exact match for {symbol}")
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        ctx  = browser.new_context()
-        page = ctx.new_page()
 
-        page.goto("https://www.vectorvest.com/vvlogin/login.aspx",
-                  wait_until="domcontentloaded")
-        vv.login(page, email, password)
-        page.wait_for_timeout(2000)
+def fetch_quote_history(token: str, symbol: str, days: int = HISTORY_LOOKBACK_DAYS) -> pd.DataFrame:
+    """Daily bars for one symbol from api.vectorvest.com quotehistory.
 
-        page.goto("https://www.vectorvest.com/vvlogin/ApplicationFrameset.aspx"
-                  "?type=3&ReturnURL=", wait_until="domcontentloaded")
-        page.wait_for_timeout(2000)
-        if "login" in page.url.lower():
-            vv.login(page, email, password)
-            page.wait_for_timeout(2000)
+    Returns Date, Open, High, Low, Close, Volume, RT sorted by date. Includes
+    today's (possibly intraday) bar if VectorVest serves one — callers filter
+    it with bar_cutoff()."""
+    stock_id = lookup_stock_id(token, symbol)
+    now_et   = datetime.now(ET)
+    fields   = ["TradingDate", "OpenPrice", "HighPrice", "LowPrice",
+                "LastPrice", "TotalVolume", "RelativeTiming"]
+    params   = [("fields", f) for f in fields] + [
+        ("barFrequency", "Daily"),
+        ("fromDate", (now_et - timedelta(days=days)).strftime("%Y-%m-%dT00:00:00")),
+        ("toDate",   now_et.strftime("%Y-%m-%dT23:59:00")),
+    ]
+    resp = requests.get(
+        f"{VV_API}/quotehistory/{stock_id}",
+        headers={**VV_HEADERS, "Authorization": f"Bearer {token}"},
+        params=params, timeout=20,
+    )
+    resp.raise_for_status()
+    bars = resp.json().get("HistoryData") or []
+    if not bars:
+        raise RuntimeError(f"VectorVest quotehistory returned no bars for {symbol} ({stock_id})")
+    df = pd.DataFrame([{
+        "Date":   pd.Timestamp(pd.to_datetime(b["TradingDate"]).date()),
+        "Open":   b.get("OpenPrice"),
+        "High":   b.get("HighPrice"),
+        "Low":    b.get("LowPrice"),
+        "Close":  b.get("LastPrice"),
+        "Volume": b.get("TotalVolume"),
+        "RT":     b.get("RelativeTiming"),
+    } for b in bars]).sort_values("Date").reset_index(drop=True)
+    print(f"  {symbol} ({stock_id}): {len(df)} bars "
+          f"{df['Date'].min().date()} → {df['Date'].max().date()}")
+    return df
 
-        page.goto("https://www.vectorvest.com/vvexpress/us/StockViewer.aspx",
-                  wait_until="domcontentloaded")
-        page.wait_for_timeout(3000)
-        print(f"  StockViewer loaded: {page.title()}", flush=True)
 
-        page.select_option("select[name*='cboSearch']", value="0")
-        page.locator("input[name*='txtSymbol']").fill(symbols)
-        page.locator("input[name*='btnSearch']").click()
-        page.wait_for_load_state("domcontentloaded", timeout=15000)
-        page.wait_for_timeout(3000)
-
-        records  = []
-        sym_list = [s.strip().upper() for s in symbols.split(",")]
-
-        for row_el in page.locator("table tr").all():
-            cells      = row_el.locator("td").all()
-            clean      = [c.inner_text().strip() for c in cells]
-            clean      = [t for t in clean if t]
-            if len(clean) < 5:
-                continue
-            found_sym = None
-            for val in clean[:4]:
-                if val.upper() in sym_list:
-                    found_sym = val.upper()
-                    break
-            if not found_sym:
-                continue
-            sym_idx = next(i for i, v in enumerate(clean) if v.upper() == found_sym)
-            if sym_idx == 0:
-                continue
-            vals = [clean[sym_idx - 1]] + clean[sym_idx:]
-            rec  = dict(zip(COLS, vals[:len(COLS)]))
-            if not any(r.get('Symbol') == rec.get('Symbol') for r in records):
-                records.append(rec)
-                print(f"  Parsed: {rec.get('Symbol')} — {rec.get('Company')} @ {rec.get('Price')}")
-
-        ctx.close()
-        browser.close()
-        return records
+def bar_cutoff(now_et: datetime = None) -> date:
+    """Latest bar date that is final. Today's bar counts only after the close."""
+    now_et = now_et or datetime.now(ET)
+    if now_et.time() >= CLOSE_CUTOFF_ET:
+        return now_et.date()
+    return now_et.date() - timedelta(days=1)
 
 
 # ── SOURCE 2: VectorVest REST API timing ──────────────────────────────────────
@@ -262,82 +252,38 @@ def fetch_timing_table(email: str, password: str, num_days: int = 10) -> pd.Data
 
 # ── Merge functions ───────────────────────────────────────────────────────────
 
-def stale_vs_prev_close(rec: dict, df: pd.DataFrame, close_col: str,
-                        trading_day: date, tol: float = 0.02) -> "str | None":
-    """Return a reason string if StockViewer's bar is not trading_day's bar.
+def merge_bars(bars: pd.DataFrame, hist_path: Path, cutoff: date):
+    """Append every final bar newer than the last stored row (back-fills gaps).
 
-    StockViewer reports Price and $Change, so Price - $Change is the close of
-    the bar *before* the one being served. For a genuine trading_day bar that
-    must equal our stored close for the last date before trading_day. When
-    VectorVest has not posted the new bar yet it serves the previous one, and
-    Price - $Change lands a day further back — that is what happened on
-    2026-12-01, when the 11/30 bar was stamped as 12/01.
-    """
-    try:
-        price = float(str(rec.get('Price', '')).replace(',', ''))
-        chg = float(str(rec.get('$Change', '')).replace(',', '').replace('+', ''))
-    except ValueError:
-        return None                      # no $Change field — fall back to other guards
-    prior = df[df['Date'] < pd.Timestamp(trading_day)]
-    if prior.empty:
-        return None
-    prev_close = float(prior.iloc[-1][close_col])
-    implied = price - chg
-    if abs(implied - prev_close) > tol:
-        return (f"Price {price} − $Change {chg:+} = {implied:.3f}, but the stored close for "
-                f"{prior.iloc[-1]['Date'].date()} is {prev_close} — StockViewer is still "
-                f"serving an older bar")
-    return None
+    Existing rows are never overwritten; if VectorVest's close for a stored
+    date differs from ours, that is reported so it can be reviewed by hand."""
+    df   = load_history(hist_path)
+    last = df['Date'].max() if not df.empty else pd.Timestamp.min
+    bars = bars[bars['Date'] <= pd.Timestamp(cutoff)]
 
+    # Report disagreements on overlapping dates (do not change them)
+    stored = df.set_index('Date')
+    for _, b in bars[bars['Date'].isin(stored.index)].iterrows():
+        for col, tol in (('Close', 0.011), ('RT', 0.005)):
+            try:
+                ours = float(stored.at[b['Date'], col])
+            except (TypeError, ValueError):
+                continue
+            if abs(ours - float(b[col])) > tol:
+                print(f"  ⚠️  {hist_path.name}: {b['Date'].date()} stored {col}={ours} "
+                      f"but VectorVest has {b[col]} — left unchanged, review by hand")
 
-def merge_ohlcv(rec: dict, hist_path: Path, trading_day: date):
-    """Merge a QQQ or TQQQ StockViewer record into an OHLCV history file.
-    Uses last_trading_day() date — not today — to avoid weekend/late-run misdating.
-    Duplicate check: if the trading day already exists, skips without overwriting.
-    Stale-read guard: if StockViewer's OHLC matches the most recent row, VectorVest
-    has not posted a new EOD bar yet (e.g. the fetch ran mid-session) — skip rather
-    than stamp yesterday's bar with today's date."""
-    df  = load_history(hist_path)
-    ts  = pd.Timestamp(trading_day)
-
-    if ts in set(df['Date']):
-        print(f"  ⚠️  {hist_path.name}: {trading_day} already exists — skipping (duplicate)")
+    new = bars[bars['Date'] > last].copy()
+    if new.empty:
+        print(f"  {hist_path.name}: up to date (last row {last.date()}, "
+              f"latest final bar {bars['Date'].max().date() if not bars.empty else 'none'})")
         return
-
-    def _close_enough(a, b, tol=0.01):
-        try:
-            return abs(float(a) - float(b)) <= tol
-        except (TypeError, ValueError):
-            return False
-
-    if not df.empty:
-        last = df.iloc[-1]
-        if (_close_enough(last['Open'],  rec.get('Open'))  and
-                _close_enough(last['High'],  rec.get('High'))  and
-                _close_enough(last['Low'],   rec.get('Low'))   and
-                _close_enough(last['Close'], rec.get('Price'))):
-            print(f"  ⚠️  {hist_path.name}: StockViewer OHLC matches the last row "
-                  f"({last['Date'].date()}) — VectorVest has not posted a new bar; "
-                  f"skipping (avoids stamping a stale bar as {trading_day})")
-            return
-
-    why = stale_vs_prev_close(rec, df, 'Close', trading_day)
-    if why:
-        print(f"  ⚠️  {hist_path.name}: NOT adding {trading_day} — {why}")
-        return
-
-    new_row = pd.DataFrame([{
-        'Date':   ts,
-        'Open':   rec.get('Open',   ''),
-        'High':   rec.get('High',   ''),
-        'Low':    rec.get('Low',    ''),
-        'Close':  rec.get('Price',  ''),
-        'Volume': rec.get('Volume', ''),
-        'RT':     rec.get('RT',     ''),
-    }])
-    df = pd.concat([df, new_row], ignore_index=True).sort_values('Date').reset_index(drop=True)
+    new['Volume'] = new['Volume'].astype('Int64')
+    df = pd.concat([df, new[df.columns.intersection(new.columns)]], ignore_index=True) \
+           .sort_values('Date').reset_index(drop=True)
     save_history(df, hist_path)
-    print(f"  ✅ {hist_path.name}: added {trading_day}  Close={rec.get('Price')}  RT={rec.get('RT')}")
+    for _, b in new.iterrows():
+        print(f"  ✅ {hist_path.name}: added {b['Date'].date()}  Close={b['Close']}  RT={b['RT']}")
 
 
 def merge_vv_views_from_timing(timing_df: pd.DataFrame):
@@ -362,47 +308,44 @@ def merge_vv_views_from_timing(timing_df: pd.DataFrame):
     print(f"  ✅ {VV_VIEWS_FILE.name}: added {len(new_rows)} row(s) from timing table: {dates_added}")
 
 
-def update_vvc_price(rec: dict, trading_day: date):
-    """Overwrite trading_day's VVC-Price (and VVC-RT) with the StockViewer 3-decimal value.
-    Uses last_trading_day() date — not today — to avoid weekend/late-run misdating.
-    If the row was already added by the timing table, updates VVC-Price in place.
-    If the row doesn't exist yet, inserts it (timing table may not have today yet)."""
-    df = load_history(VV_VIEWS_FILE)
-    ts = pd.Timestamp(trading_day)
+def update_vvc_from_bars(bars: pd.DataFrame, cutoff: date):
+    """Cross-check VVC-Price in the views file against VVC quote-history bars.
 
-    why = stale_vs_prev_close(rec, df, 'VVC-Price', trading_day, tol=0.005)
-    if why:
-        print(f"  ⚠️  {VV_VIEWS_FILE.name}: keeping the timing-API VVC values for "
-              f"{trading_day} — {why}")
-        return
+    The timing API already supplies VVC-Price at 3 decimals, so this only
+    (a) fills a VVC row the timing API has not produced yet, and
+    (b) corrects VVC-Price where it disagrees with the VVC bar's close.
+    VVC-RT from the timing API is kept (it has more precision than the bar's)."""
+    df   = load_history(VV_VIEWS_FILE)
+    bars = bars[bars['Date'] <= pd.Timestamp(cutoff)]
+    last = df['Date'].max()
+    changed = False
+    df['VVC-Price'] = df['VVC-Price'].astype(object)
 
-    if ts in set(df['Date']):
-        idx = df.index[df['Date'] == ts][0]
-        old = df.at[idx, 'VVC-Price']
-        if str(old) == str(rec.get('Price', '')):
-            print(f"  ⚠️  {VV_VIEWS_FILE.name}: {trading_day} VVC-Price already {old} — no change")
-            return
-        df['VVC-Price'] = df['VVC-Price'].astype(object)
-        df['VVC-RT']    = df['VVC-RT'].astype(object)
-        df.at[idx, 'VVC-Price'] = rec.get('Price', df.at[idx, 'VVC-Price'])
-        df.at[idx, 'VVC-RT']    = rec.get('RT',    df.at[idx, 'VVC-RT'])
-        save_history(df, VV_VIEWS_FILE)
-        print(f"  ✅ {VV_VIEWS_FILE.name}: updated {trading_day}  "
-              f"VVC-Price {old} → {rec.get('Price')} (StockViewer, 3dp)  VVC-RT={rec.get('RT')}")
+    for _, b in bars[bars['Date'] >= last - pd.Timedelta(days=7)].iterrows():
+        ts, price = b['Date'], round(float(b['Close']), 3)
+        if ts in set(df['Date']):
+            idx = df.index[df['Date'] == ts][0]
+            old = df.at[idx, 'VVC-Price']
+            try:
+                same = abs(float(old) - price) < 0.0005
+            except (TypeError, ValueError):
+                same = False
+            if not same:
+                df.at[idx, 'VVC-Price'] = price
+                changed = True
+                print(f"  ✅ {VV_VIEWS_FILE.name}: {ts.date()} VVC-Price {old} → {price} (quote history)")
+        elif ts > last:
+            row = {c: '' for c in VV_VIEWS_COLS}
+            row.update({'Date': ts, 'VVC-Price': price, 'VVC-RT': b['RT']})
+            df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+            changed = True
+            print(f"  ✅ {VV_VIEWS_FILE.name}: inserted {ts.date()} VVC-Price={price} "
+                  f"VVC-RT={b['RT']} (quote history; timing API had no row yet)")
+
+    if changed:
+        save_history(df.sort_values('Date').reset_index(drop=True), VV_VIEWS_FILE)
     else:
-        # Timing table didn't have this date yet — insert with StockViewer data
-        new_row = pd.DataFrame([{
-            'Date':      ts,
-            'VVC-Price': rec.get('Price', ''),
-            'VVC-RT':    rec.get('RT',    ''),
-            '% Buys':    '', '% Sells': '', 'BS Ratio': '',
-            'CG-Price':  '', 'CG-RT':   '', 'CG-BSR':   '',
-            'MTI':       '', 'Trend':    '',
-        }])
-        df = pd.concat([df, new_row], ignore_index=True).sort_values('Date').reset_index(drop=True)
-        save_history(df, VV_VIEWS_FILE)
-        print(f"  ✅ {VV_VIEWS_FILE.name}: inserted {trading_day}  "
-              f"VVC-Price={rec.get('Price')} (StockViewer, 3dp)  VVC-RT={rec.get('RT')}")
+        print(f"  {VV_VIEWS_FILE.name}: VVC-Price matches quote history")
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -411,9 +354,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--symbols", default="VVC, TQQQ, QQQ")
     ap.add_argument("--skip-timing", action="store_true",
-                    help="Skip the Views newsletter timing fetch")
-    ap.add_argument("--skip-stockviewer", action="store_true",
-                    help="Skip the StockViewer fetch")
+                    help="Skip the market-timing API fetch")
+    ap.add_argument("--skip-quotes", "--skip-stockviewer", dest="skip_quotes",
+                    action="store_true",
+                    help="Skip the quote-history fetch (TQQQ/QQQ/VVC bars)")
     args = ap.parse_args()
 
     email    = os.getenv("VECTORVEST_EMAIL")
@@ -453,49 +397,38 @@ def main():
             print(f"  ⚠️  Falling back to last weekday: {trading_day}")
         print()
 
-    # ── SOURCE 1: StockViewer ─────────────────────────────────────────────────
-    if not args.skip_stockviewer:
-        print("── StockViewer ───────────────────────────────────────────────")
-        try:
-            records = fetch_stockviewer(args.symbols, email, password)
+    # ── SOURCE 1: quote history (app.vectorvest.com/detail feed) ──────────────
+    if not args.skip_quotes:
+        print("── VectorVest quote history ──────────────────────────────────")
+        cutoff = bar_cutoff()
+        print(f"  Accepting bars dated ≤ {cutoff} "
+              f"(today's bar only after {CLOSE_CUTOFF_ET.strftime('%H:%M')} ET)")
+        token   = get_vv_token(email, password)
+        targets = {'QQQ':  HIST_DIR / 'qqq-from-vv.csv',
+                   'TQQQ': HIST_DIR / 'tqqq-from-vv.csv'}
+        failed  = []
+        snaps   = []
+        for sym in [s.strip().upper() for s in args.symbols.split(",") if s.strip()]:
+            try:
+                bars = fetch_quote_history(token, sym)
+            except Exception as e:
+                print(f"  ⚠️  {sym}: quote history fetch failed: {e}")
+                failed.append(sym)
+                continue
+            snaps.append(bars.assign(Symbol=sym))
+            if sym in targets:
+                merge_bars(bars, targets[sym], cutoff)
+            elif sym == 'VVC':
+                update_vvc_from_bars(bars, cutoff)
 
-            if not records:
-                print("  ⚠️  No records returned — check login or page structure.")
-            else:
-                # Save daily snapshot
-                df_snap  = pd.DataFrame(records)
-                snap_path = DAILY_DIR / f"stockviewer_{date_str}.csv"
-                df_snap.to_csv(snap_path, index=False)
-                print(f"\n  Snapshot → {snap_path.name}")
-
-                key   = ["Symbol", "Price", "RV", "RS", "RT", "VST", "REC", "Stop"]
-                avail = [c for c in key if c in df_snap.columns]
-                print(f"\n{df_snap[avail].to_string(index=False)}\n")
-
-                rec_by_sym = {r['Symbol'].upper(): r for r in records}
-
-                # QQQ → qqq-from-vv.csv
-                if 'QQQ' in rec_by_sym:
-                    merge_ohlcv(rec_by_sym['QQQ'],  HIST_DIR / 'qqq-from-vv.csv',  trading_day)
-                else:
-                    print("  ⚠️  QQQ not in results")
-
-                # TQQQ → tqqq-from-vv.csv
-                if 'TQQQ' in rec_by_sym:
-                    merge_ohlcv(rec_by_sym['TQQQ'], HIST_DIR / 'tqqq-from-vv.csv', trading_day)
-                else:
-                    print("  ⚠️  TQQQ not in results")
-
-                # VVC → overwrite VVC-Price with 3-decimal StockViewer value
-                if 'VVC' in rec_by_sym:
-                    update_vvc_price(rec_by_sym['VVC'], trading_day)
-                else:
-                    print("  ⚠️  VVC not in results")
-
-        except Exception as e:
-            print(f"  ⚠️  StockViewer fetch failed: {e}")
-            raise
-
+        if snaps:
+            snap_path = DAILY_DIR / f"vvquotes_{date_str}.csv"
+            snap = pd.concat(snaps, ignore_index=True)
+            snap['Date'] = snap['Date'].dt.strftime(DATE_FMT)
+            snap.to_csv(snap_path, index=False)
+            print(f"  Snapshot → {snap_path.name}")
+        if failed:
+            raise RuntimeError(f"quote history failed for: {', '.join(failed)}")
 
 if __name__ == "__main__":
     main()

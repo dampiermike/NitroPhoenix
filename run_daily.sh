@@ -71,9 +71,16 @@ TS="$(date '+%Y-%m-%d_%H%M%S')"
 LOG_FILE="$LOG_DIR/daily-${TS}.log"
 
 # ── Email alert helper ────────────────────────────────────────────────────────
+# Recipients for the "started" and "FAILED" emails (2026-12-09: Mike + Dan).
+# The success heartbeat still goes to GOOGLE_EMAIL only; the signal report itself
+# goes to PHOENIX_TO_EMAIL from phoenix_daily_signal.py.
+PHOENIX_ALERT_TO_EMAIL="${PHOENIX_ALERT_TO_EMAIL:-dampiermike@gmail.com,ddampier777@gmail.com}"
+
+# send_alert SUBJECT BODY_FILE [COMMA,SEPARATED,RECIPIENTS]  (default: GOOGLE_EMAIL)
 send_alert() {
     local subject="$1"
     local body_file="$2"
+    local to="${3:-$GOOGLE_EMAIL}"
     "$PY" -c '
 import os, sys, smtplib
 from email.mime.text import MIMEText
@@ -85,18 +92,19 @@ if not (user and pw):
 subject = sys.argv[1]
 with open(sys.argv[2], "r") as f:
     body = f.read()
+to = [a.strip() for a in (sys.argv[3] or user).split(",") if a.strip()]
 msg = MIMEText(body)
 msg["Subject"] = subject
 msg["From"]    = user
-msg["To"]      = user
+msg["To"]      = ", ".join(to)
 try:
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as s:
         s.login(user, pw)
-        s.sendmail(user, [user], msg.as_string())
-    print(f"alert sent: {subject}")
+        s.sendmail(user, to, msg.as_string())
+    print(f"alert sent to {to}: {subject}")
 except Exception as e:
     print(f"alert email failed: {e}", file=sys.stderr)
-' "$subject" "$body_file"
+' "$subject" "$body_file" "$to"
 }
 
 # ── Git publish helper ────────────────────────────────────────────────────────
@@ -170,11 +178,25 @@ on_failure() {
         tail -n 50 "$LOG_FILE" 2>/dev/null || echo "(no log available)"
     } > "$alert_body"
     imessage_alert "❌ Phoenix daily FAILED (rc=$rc) — check logs"
-    send_alert "❌ Phoenix daily FAILED (rc=$rc)" "$alert_body"
+    send_alert "❌ Phoenix daily FAILED (rc=$rc)" "$alert_body" "$PHOENIX_ALERT_TO_EMAIL"
     rm -f "$alert_body"
     exit $rc
 }
 trap on_failure ERR
+
+# ── Start notice ──────────────────────────────────────────────────────────────
+start_body="/tmp/${PROJECT_SUBDIR}_start_$$.txt"
+{
+    echo "Phoenix daily run started."
+    echo "Started:  $(date)"
+    echo "Retries:  up to $MAX_ATTEMPTS attempts, ${RETRY_MINS} min apart"
+    echo "          (last attempt starts around $(date -v+"$(( (MAX_ATTEMPTS - 1) * RETRY_MINS ))"M '+%H:%M %Z'))"
+    echo "Log file: $LOG_FILE"
+    echo ""
+    echo "You will get the signal email when it finishes, or a FAILED email if it gives up."
+} > "$start_body"
+send_alert "▶️ Phoenix daily started — $(date '+%a %m/%d %H:%M')" "$start_body" "$PHOENIX_ALERT_TO_EMAIL" || true
+rm -f "$start_body"
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
 {
