@@ -19,8 +19,9 @@ Usage:
 from __future__ import annotations
 
 import sys
-from datetime import date
+from datetime import date, datetime, time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import yfinance as yf
@@ -71,6 +72,27 @@ MACRO_TICKERS = {
 }
 
 
+# ── Close cutoff ─────────────────────────────────────────────────────────────
+# Same rule as fetch_vv_daily.py (added 2026-12-15): a bar dated today is only
+# accepted at/after 16:30 ET. Before that Yahoo serves a live, still-moving bar
+# (the VIX family is calculated until 16:15 ET), and merged rows are never
+# overwritten, so an early partial bar would be stored for good.
+ET = ZoneInfo('America/New_York')
+CLOSE_CUTOFF_ET = time(16, 30)
+
+
+def _drop_unclosed_today(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
+    now_et = datetime.now(ET)
+    if now_et.time() >= CLOSE_CUTOFF_ET:
+        return df
+    today = pd.Timestamp(now_et.date())
+    keep = df['Date'].dt.normalize() < today
+    if (~keep).any():
+        print(f"  Skipping today's {symbol} bar — not final until "
+              f"{CLOSE_CUTOFF_ET.strftime('%H:%M')} ET")
+    return df[keep].reset_index(drop=True)
+
+
 # ── Yahoo download ───────────────────────────────────────────────────────────
 
 def download_ticker(symbol: str) -> pd.DataFrame:
@@ -84,7 +106,7 @@ def download_ticker(symbol: str) -> pd.DataFrame:
         raw['Adj Close'] = raw['Close']
     cols = ['Date', 'Adj Close', 'Close', 'High', 'Low', 'Open', 'Volume']
     raw = raw[[c for c in cols if c in raw.columns]].copy()
-    return raw
+    return _drop_unclosed_today(raw, symbol)
 
 
 # ── Legacy format helpers ─────────────────────────────────────────────────────
